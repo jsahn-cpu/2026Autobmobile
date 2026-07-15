@@ -15,12 +15,12 @@
  *   구독 (Int32):
  *     /motor/left/cmd   → left PWM  (-255~255)
  *     /motor/right/cmd  → right PWM (-255~255)
- *     /motor/steer/cmd  → steer PWM (-255~255), 100 ms 고정
+ *     /motor/steer/cmd  → target steering angle (milliradian)
  *     /motor/stop       → (Bool) true 시 STOP 전송
  *
  *   Arduino 수신 포맷 (autovehi 동일):
  *     "M <left> <right>\n"
- *     "ST <steer> 100\n"
+ *     "STEER <target_mrad>\n"
  *     "STOP\n"
  *
  * 파라미터:
@@ -58,6 +58,12 @@ public:
 
         pub_us_ = create_publisher<std_msgs::msg::Float32MultiArray>(
             "/arduino/us_raw", 10);
+        pub_steer_position_ = create_publisher<std_msgs::msg::Int32>(
+            "/motor/steer/position_mrad", 10);
+        pub_steer_adc_ = create_publisher<std_msgs::msg::Int32>(
+            "/motor/steer/raw_adc", 10);
+        pub_steer_fault_ = create_publisher<std_msgs::msg::Bool>(
+            "/motor/steer/fault", 10);
 
         sub_left_ = create_subscription<std_msgs::msg::Int32>(
             "/motor/left/cmd", 10,
@@ -78,7 +84,7 @@ public:
         sub_steer_ = create_subscription<std_msgs::msg::Int32>(
             "/motor/steer/cmd", 10,
             [this](const std_msgs::msg::Int32::SharedPtr msg) {
-                sendLine("ST " + std::to_string(msg->data) + " 100");
+                sendLine("STEER " + std::to_string(msg->data));
             });
 
         sub_stop_ = create_subscription<std_msgs::msg::Bool>(
@@ -158,6 +164,26 @@ private:
 
     void parseLine(const std::string & line)
     {
+        // "STEER_STATE <position_mrad> <raw_adc> <fault>"
+        if (line.rfind("STEER_STATE ", 0) == 0) {
+            std::istringstream ss(line.substr(12));
+            int position_mrad = 0;
+            int raw_adc = 0;
+            int fault = 0;
+            if (ss >> position_mrad >> raw_adc >> fault) {
+                std_msgs::msg::Int32 position_msg;
+                std_msgs::msg::Int32 adc_msg;
+                std_msgs::msg::Bool fault_msg;
+                position_msg.data = position_mrad;
+                adc_msg.data = raw_adc;
+                fault_msg.data = fault != 0;
+                pub_steer_position_->publish(position_msg);
+                pub_steer_adc_->publish(adc_msg);
+                pub_steer_fault_->publish(fault_msg);
+            }
+            return;
+        }
+
         // "US d0 d1 d2 d3 d4 d5"
         if (line.size() < 4 || line.substr(0, 3) != "US ") return;
 
@@ -184,6 +210,9 @@ private:
     int         right_pwm_;
 
     rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr pub_us_;
+    rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr pub_steer_position_;
+    rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr pub_steer_adc_;
+    rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_steer_fault_;
     rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr          sub_left_;
     rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr          sub_right_;
     rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr          sub_steer_;

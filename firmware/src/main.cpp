@@ -8,7 +8,7 @@
  *     - 모터/조향 명령 → 뮤텍스 보호 후 즉시 실행
  *
  *   vSteeringTask (PRIO 2, 10 ms 주기)
- *     - TimedSteering::update() — 조향 타이머 만료 감시
+ *     - SteeringController::update() — 가변저항 폐루프 위치 제어
  *
  *   vSensorTask   (PRIO 1, US_REPORT_MS 주기)
  *     - 초음파 6채널 순차 측정
@@ -26,7 +26,7 @@
 #include "../include/config.h"
 #include "Motor.h"
 #include "UltrasonicSensor.h"
-#include "TimedSteering.h"
+#include "SteeringController.h"
 #include "SerialComm.h"
 
 // ── 전역 객체 ────────────────────────────────────────────────────
@@ -34,7 +34,7 @@ static Motor motor_left  (L_PWM_PIN, L_IN1_PIN, L_IN2_PIN, MAX_DRIVE_PWM);
 static Motor motor_right (R_PWM_PIN, R_IN1_PIN, R_IN2_PIN, MAX_DRIVE_PWM);
 static Motor motor_steer (S_PWM_PIN, S_IN1_PIN, S_IN2_PIN, MAX_STEER_PWM);
 
-static TimedSteering timed_steer(motor_steer);
+static SteeringController steering(motor_steer);
 
 static UltrasonicSensor us_sensors[NUM_US] = {
     { US_TRIG[0], US_ECHO[0] },   // front_left
@@ -67,11 +67,21 @@ static void onDrive(int left_pwm, int right_pwm)
     }
 }
 
-static void onSteer(int pwm, int duration_ms)
+static void onSteer(int target_mrad)
 {
     if (xSemaphoreTake(g_motor_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-        timed_steer.start(pwm, duration_ms);   // 내부에서 Serial 출력
+        const bool accepted = steering.setTargetMrad(target_mrad);
         xSemaphoreGive(g_motor_mutex);
+
+        if (xSemaphoreTake(g_serial_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+            if (accepted) {
+                Serial.print(F("OK STEER "));
+                Serial.println(target_mrad);
+            } else {
+                Serial.println(F("ERR STEER SENSOR"));
+            }
+            xSemaphoreGive(g_serial_mutex);
+        }
     }
 }
 
@@ -80,7 +90,7 @@ static void onStop()
     if (xSemaphoreTake(g_motor_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
         motor_left.stop();
         motor_right.stop();
-        timed_steer.stop();
+        steering.stop();
         xSemaphoreGive(g_motor_mutex);
 
         if (xSemaphoreTake(g_serial_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
@@ -90,15 +100,7 @@ static void onStop()
     }
 }
 
-static void onSteerCenter()
-{
-    if (xSemaphoreTake(g_motor_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-        timed_steer.resetEstimate();           // 내부에서 Serial 출력
-        xSemaphoreGive(g_motor_mutex);
-    }
-}
-
-static SerialComm serial_comm(Serial, { onDrive, onSteer, onStop, onSteerCenter });
+static SerialComm serial_comm(Serial, { onDrive, onSteer, onStop });
 
 // ── FreeRTOS 태스크 ───────────────────────────────────────────────
 
@@ -120,8 +122,7 @@ static void vSerialTask(void * /*params*/)
 /**
  * vSteeringTask — 타이머 조향 감시 태스크 (10 ms 주기)
  *
- * TimedSteering::update() 를 주기적으로 호출해
- * 조향 지속 시간 만료 시 모터를 정지시킨다.
+ * 가변저항 위치를 읽어 목표 조향각으로 폐루프 제어한다.
  */
 static void vSteeringTask(void * /*params*/)
 {
@@ -131,7 +132,7 @@ static void vSteeringTask(void * /*params*/)
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(10));
 
         if (xSemaphoreTake(g_motor_mutex, pdMS_TO_TICKS(3)) == pdTRUE) {
-            timed_steer.update();
+            steering.update();
             xSemaphoreGive(g_motor_mutex);
         }
     }
@@ -158,6 +159,16 @@ static void vSensorTask(void * /*params*/)
             if (i < NUM_US - 1) delayMicroseconds(2000);
         }
 
+        int steer_mrad = 0;
+        int steer_adc = 0;
+        bool steer_fault = false;
+        if (xSemaphoreTake(g_motor_mutex, pdMS_TO_TICKS(3)) == pdTRUE) {
+            steer_mrad = steering.measuredMrad();
+            steer_adc = steering.rawAdc();
+            steer_fault = steering.faulted();
+            xSemaphoreGive(g_motor_mutex);
+        }
+
         if (xSemaphoreTake(g_serial_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
             Serial.print(F("US"));
             for (uint8_t i = 0; i < NUM_US; ++i) {
@@ -169,6 +180,12 @@ static void vSensorTask(void * /*params*/)
                 }
             }
             Serial.println();
+            Serial.print(F("STEER_STATE "));
+            Serial.print(steer_mrad);
+            Serial.print(F(" "));
+            Serial.print(steer_adc);
+            Serial.print(F(" "));
+            Serial.println(steer_fault ? 1 : 0);
             xSemaphoreGive(g_serial_mutex);
         }
     }
@@ -182,6 +199,7 @@ void setup()
     motor_left.begin();
     motor_right.begin();
     motor_steer.begin();
+    steering.begin();
 
     for (uint8_t i = 0; i < NUM_US; ++i) {
         us_sensors[i].begin();

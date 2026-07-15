@@ -52,12 +52,6 @@ void SerialComm::parseLine()
         return;
     }
 
-    // SC
-    if (strcmp(line, "SC") == 0) {
-        if (h_.on_steer_center) h_.on_steer_center();
-        return;
-    }
-
     // M <left> <right>
     if (line[0] == 'M' && line[1] == ' ') {
         int left = 0, right = 0;
@@ -69,13 +63,14 @@ void SerialComm::parseLine()
         return;
     }
 
-    // ST <pwm> <duration_ms>
-    if (line[0] == 'S' && line[1] == 'T' && line[2] == ' ') {
-        int pwm = 0, dur = 0;
-        if (sscanf(line + 3, "%d %d", &pwm, &dur) == 2) {
-            if (h_.on_steer) h_.on_steer(pwm, dur);
+    // STEER <target_mrad>
+    if (strncmp(line, "STEER ", 6) == 0) {
+        int target_mrad = 0;
+        char extra = '\0';
+        if (sscanf(line + 6, "%d %c", &target_mrad, &extra) == 1) {
+            if (h_.on_steer) h_.on_steer(target_mrad);
         } else {
-            serial_.println(F("ERR ST FORMAT"));
+            serial_.println(F("ERR STEER FORMAT"));
         }
         return;
     }

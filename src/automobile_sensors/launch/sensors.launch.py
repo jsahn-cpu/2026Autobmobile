@@ -60,7 +60,7 @@ def generate_launch_description():
         Node(pkg=pkg, executable='motor_left_node',  output='screen'),
         Node(pkg=pkg, executable='motor_right_node', output='screen'),
         Node(pkg=pkg, executable='motor_steering_node',
-             parameters=[{'dead_zone': 10, 'max_steer': 180}],
+             parameters=[{'max_angle_mrad': 450}],
              output='screen'),
     ]
 

@@ -7,8 +7,7 @@
  *
  * 수신 명령:
  *   M  <left_pwm> <right_pwm>
- *   ST <steer_pwm> <duration_ms>
- *   SC
+ *   STEER <target_mrad>
  *   STOP
  *
  * 콜백은 핸들러 구조체로 주입.
@@ -16,9 +15,8 @@
 struct SerialHandlers
 {
     void (*on_drive)(int left_pwm, int right_pwm);
-    void (*on_steer)(int pwm, int duration_ms);
+    void (*on_steer)(int target_mrad);
     void (*on_stop)();
-    void (*on_steer_center)();
 };
 
 class SerialComm

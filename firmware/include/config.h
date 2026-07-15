@@ -1,5 +1,5 @@
 #pragma once
-#include <stdint.h>
+#include <Arduino.h>
 
 // ── 모터 핀 (DRI0042 × 3) ────────────────────────────────────────
 //  autovehi 기존 배선 유지
@@ -15,6 +15,24 @@ constexpr uint8_t S_PWM_PIN = 2;
 constexpr uint8_t S_IN1_PIN = 22;
 constexpr uint8_t S_IN2_PIN = 23;
 
+// ── 조향 위치 센서(가변저항) ───────────────────────────────────
+// 반드시 실제 차량에서 좌/중앙/우 ADC 값을 측정해 보정할 것.
+constexpr uint8_t STEER_POT_PIN       = A0;
+constexpr int     STEER_ADC_LEFT      = 200;
+constexpr int     STEER_ADC_CENTER    = 512;
+constexpr int     STEER_ADC_RIGHT     = 824;
+constexpr int     STEER_LEFT_MRAD     = -450;  // -0.450 rad
+constexpr int     STEER_RIGHT_MRAD    =  450;  //  0.450 rad
+constexpr int     STEER_ADC_MARGIN    = 30;
+constexpr int     STEER_DEADBAND_MRAD = 8;
+constexpr int     STEER_MIN_PWM       = 45;
+constexpr int     STEER_MOTOR_DIRECTION = 1;   // 반대로 움직이면 -1
+constexpr int     STEER_KP_NUM        = 2;     // pwm = error_mrad * 2 / 3
+constexpr int     STEER_KP_DEN        = 3;
+constexpr uint32_t STEER_CMD_TIMEOUT_MS = 500UL;
+constexpr uint32_t STEER_STALL_MS       = 350UL;
+constexpr int      STEER_STALL_ADC_DELTA = 3;
+
 // ── 초음파 핀 (HC-SR04 × 6) ─────────────────────────────────────
 //  index: 0=FL  1=FC  2=FR  3=RL  4=RC  5=RR
 constexpr uint8_t US_TRIG[6] = { 30, 32, 34, 36, 38, 40 };
@@ -23,9 +41,6 @@ constexpr uint8_t US_ECHO[6] = { 31, 33, 35, 37, 39, 41 };
 // ── 안전 한계 ────────────────────────────────────────────────────
 constexpr int MAX_DRIVE_PWM      = 180;
 constexpr int MAX_STEER_PWM      = 140;
-constexpr int MAX_STEER_DUR_MS   = 250;
-constexpr int STEER_EST_MIN      = -700;   // 소프트웨어 조향 추정 하한
-constexpr int STEER_EST_MAX      =  700;   // 소프트웨어 조향 추정 상한
 
 // ── 초음파 ───────────────────────────────────────────────────────
 constexpr uint8_t  NUM_US           = 6;

@@ -71,7 +71,7 @@ Arduino  : /dev/ttyACM0   115200 baud
 │       ├── main.cpp             # FreeRTOS 태스크 3개
 │       ├── Motor.h / .cpp       # DRI0042 드라이버
 │       ├── UltrasonicSensor.h/.cpp
-│       ├── TimedSteering.h/.cpp
+│       ├── SteeringController.h/.cpp # 가변저항 폐루프 조향
 │       └── SerialComm.h / .cpp  # 명령 파서
 │
 └── src/automobile_sensors/      # ROS2 C++ 패키지
@@ -165,12 +165,15 @@ Arduino  : /dev/ttyACM0   115200 baud
 |---|---|---|---|
 | `arduino_bridge_node` | `/motor/left/cmd` | `std_msgs/Int32` | Arduino에 `M L R\n` 전송 |
 | `arduino_bridge_node` | `/motor/right/cmd` | `std_msgs/Int32` | Arduino에 `M L R\n` 전송 |
-| `arduino_bridge_node` | `/motor/steer/cmd` | `std_msgs/Int32` | Arduino에 `ST P 100\n` 전송 |
+| `arduino_bridge_node` | `/motor/steer/cmd` | `std_msgs/Int32` | Arduino에 목표각(mrad) 전송 |
+| `arduino_bridge_node` | `/motor/steer/position_mrad` | `std_msgs/Int32` | 가변저항 기반 실제 조향각 |
+| `arduino_bridge_node` | `/motor/steer/raw_adc` | `std_msgs/Int32` | 조향 가변저항 원시 ADC |
+| `arduino_bridge_node` | `/motor/steer/fault` | `std_msgs/Bool` | 조향 센서/고착 오류 |
 | `arduino_bridge_node` | `/motor/stop` | `std_msgs/Bool` | true → Arduino에 `STOP\n` |
 | `ultrasonic_*_node` (×6) | `/arduino/us_raw` | `std_msgs/Float32MultiArray` | 자신의 인덱스 값 추출 |
 | `motor_left_node` | `/motor/left/target` | `std_msgs/Int32` | 데드존·클램핑 처리 후 cmd 퍼블리시 |
 | `motor_right_node` | `/motor/right/target` | `std_msgs/Int32` | 데드존·클램핑 처리 후 cmd 퍼블리시 |
-| `motor_steering_node` | `/motor/steer/target` | `std_msgs/Int32` | 데드존·클램핑 처리 후 cmd 퍼블리시 |
+| `motor_steering_node` | `/motor/steer/target` | `std_msgs/Int32` | 목표각(mrad) 제한 후 cmd 퍼블리시 |
 
 ### 3-3. sensor_msgs/Range 필드 정의
 
@@ -239,6 +242,26 @@ ls install/automobile_sensors/lib/automobile_sensors/
 ---
 
 ## 5. 펌웨어 플래시
+
+### 조향 가변저항 캘리브레이션
+
+가변저항 양 끝은 Arduino `5V`와 `GND`, 가운데 단자(wiper)는 기본적으로
+`A0`에 연결한다. Arduino와 모터 드라이버는 반드시 GND를 공유해야 한다.
+
+차량을 띄우고 모터 전원을 끈 상태에서 왼쪽 끝·중앙·오른쪽 끝의 ADC 값을
+측정한 뒤 `firmware/include/config.h`의 다음 값을 실제 차량에 맞게 수정한다.
+
+```cpp
+STEER_ADC_LEFT
+STEER_ADC_CENTER
+STEER_ADC_RIGHT
+STEER_LEFT_MRAD
+STEER_RIGHT_MRAD
+```
+
+낮은 PWM로 시험했을 때 목표각 오차가 줄지 않고 커지면
+`STEER_MOTOR_DIRECTION`을 `1`에서 `-1`로 변경한다. 기본 ADC 값은 예시값이므로
+캘리브레이션 전에는 조향을 구동하지 않는다.
 
 ```bash
 cd ~/PycharmProjects/2026Automobile/firmware
@@ -394,7 +417,7 @@ ros2 topic echo /ultrasonic/front_left
 ros2 run automobile_sensors motor_left_node &
 ros2 run automobile_sensors motor_right_node &
 ros2 run automobile_sensors motor_steering_node \
-    --ros-args -p dead_zone:=10 -p max_steer:=180 &
+    --ros-args -p max_angle_mrad:=450 &
 
 # ── 좌측 모터 테스트 ──────────────────────────────────────────
 # target → (클램핑·데드존) → cmd → arduino_bridge
@@ -417,7 +440,7 @@ ros2 topic pub --once /motor/right/target std_msgs/msg/Int32 '{data: -120}'
 ros2 topic echo /motor/right/cmd --once
 
 # ── 조향 모터 테스트 ──────────────────────────────────────────
-# max_steer=180 이므로 200 → 180 으로 클램핑
+# 오른쪽 0.2 rad 목표
 ros2 topic pub --once /motor/steer/target std_msgs/msg/Int32 '{data: 200}'
 ros2 topic echo /motor/steer/cmd --once  # 180 이어야 함
 
@@ -629,8 +652,7 @@ ros2 param set /motor_steering_node dead_zone 20
 | 명령 | 형식 | 설명 |
 |---|---|---|
 | 구동 | `M <left_pwm> <right_pwm>\n` | PWM -180 ~ 180 |
-| 조향 | `ST <pwm> <duration_ms>\n` | PWM -140~140, 최대 250 ms |
-| 조향 리셋 | `SC\n` | 소프트웨어 조향 추정값 0으로 |
+| 조향 | `STEER <target_mrad>\n` | 가변저항 폐루프 목표각, -450~450 mrad |
 | 정지 | `STOP\n` | 전체 모터 정지 |
 
 ### Arduino 송신 (Arduino → ROS2)
@@ -640,8 +662,8 @@ ros2 param set /motor_steering_node dead_zone 20
 | `READY\n` | 부팅 완료 |
 | `US d0 d1 d2 d3 d4 d5\n` | 초음파 6채널 (cm, 실패 시 -1) |
 | `OK M <l> <r>\n` | 구동 명령 확인 |
-| `OK ST <p> <d> EST <e>\n` | 조향 명령 확인 |
-| `OK STEER DONE EST <e>\n` | 조향 타이머 만료 |
+| `OK STEER <target_mrad>\n` | 조향 목표각 명령 확인 |
+| `STEER_STATE <mrad> <adc> <fault>\n` | 실제 조향각·ADC·오류 상태 |
 | `OK STOP\n` | 정지 확인 |
 | `OK SC 0\n` | 조향 리셋 확인 |
 | `ERR ...\n` | 오류 메시지 |
